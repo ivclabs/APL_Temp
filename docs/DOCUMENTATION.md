@@ -2,7 +2,7 @@
 
 **An AI-powered freezer temperature monitor on AWS**
 
-- Live dashboard: **http://56.228.124.110**
+- Live dashboard: **https://56-228-124-110.sslip.io**
 - Source code: **https://github.com/ivclabs/APL_Temp**
 
 ![Dashboard](images/dashboard-desktop.png)
@@ -37,7 +37,7 @@ Requirements from the course:
 | Requirement | How it is met |
 |---|---|
 | Generative AI as a central part | Claude (Anthropic) on AWS Bedrock explains every alarm, writes the daily summary, answers questions, and its text is included in every alarm email |
-| Deployed on AWS, reachable by link/IP | EC2 server with a fixed Elastic IP: http://56.228.124.110 |
+| Deployed on AWS, reachable by link/IP | EC2 server with a fixed Elastic IP, HTTPS: https://56-228-124-110.sslip.io |
 | "Level 3" web server | Infrastructure as code: Terraform creates the AWS resources, and on first boot a user-data script runs Ansible, which installs and configures the server |
 | Code on GitHub with clear commits | https://github.com/ivclabs/APL_Temp – one commit per feature or fix |
 | Documentation and video in English | This document, plus a video of at least 4 minutes |
@@ -51,7 +51,7 @@ Requirements from the course:
 ```mermaid
 flowchart LR
     S[DS18B20 probe<br/>in the freezer] -->|1-Wire| E[ESP32-C3]
-    E -->|WiFi, HTTP POST<br/>+ API key| N[nginx<br/>port 80]
+    E -->|WiFi, HTTPS POST<br/>+ API key| N[nginx<br/>port 443]
     subgraph AWS EC2 server
         N --> F[Flask app<br/>gunicorn]
         F --> D[(SQLite<br/>database)]
@@ -204,7 +204,7 @@ Folder: `infra/`.
 
 ```mermaid
 flowchart TD
-    T[terraform apply] --> SG[Security group<br/>80 open, SSH only from my home IP]
+    T[terraform apply] --> SG[Security group<br/>80 + 443 open, SSH only from my home IP]
     T --> IAM[IAM role<br/>read own settings, call Claude, send email]
     T --> P[Parameter Store<br/>API key encrypted]
     T --> SNS[SNS topic + email subscription]
@@ -213,7 +213,8 @@ flowchart TD
     EC2 --> UD[First boot: user-data<br/>installs git + Ansible]
     UD --> AN[Ansible playbook]
     AN --> APP[Python 3.11 venv + app<br/>systemd service, own user]
-    AN --> NG[nginx on port 80]
+    AN --> NG[nginx on port 443<br/>80 redirects to HTTPS]
+    AN --> LE[certbot<br/>Let's Encrypt certificate + renewal timer]
 ```
 
 Security decisions:
@@ -289,11 +290,41 @@ the API, the chart data, the AI features and the email. The tests use a **fake A
 **fake email service**, so they are free, fast, and don't need the internet. They also test the
 failure cases: AI off, AI refusing, the daily limit reached, and two server workers starting at the same time.
 
+### 3.9 Step 9 – HTTPS (added after the first version)
+
+In the first version the ESP32 sent the API key over plain HTTP. Anyone on the same network path
+could read it and send fake readings. Now everything goes over **HTTPS**.
+
+```mermaid
+flowchart LR
+    E[ESP32] -->|HTTPS, port 443<br/>checks certificate| N[nginx<br/>has the certificate]
+    B[Browser] -->|http://...| R[port 80] -->|301 redirect| N
+    N -->|plain HTTP, only inside the server| A[Flask app<br/>127.0.0.1:8000]
+    LE[Let's Encrypt] -.->|checks /.well-known/... on port 80| R
+```
+
+How it works:
+- **A name for the IP.** Let's Encrypt gives free certificates for names, not bare IPs.
+  `56-228-124-110.sslip.io` is a free public DNS name that always points to 56.228.124.110.
+  Terraform builds the name from the Elastic IP, so nothing has to be bought.
+- **Getting the certificate.** Ansible installs certbot. Let's Encrypt checks that I control the
+  name by downloading a file from `http://<name>/.well-known/acme-challenge/`. That is why port 80
+  stays open. A systemd timer renews the certificate twice a day if it has less than 30 days left.
+- **nginx in two stages.** nginx refuses to start with a certificate file that doesn't exist yet.
+  So Ansible first writes an HTTP-only config, gets the certificate, and then switches to the
+  HTTPS config. Port 80 then only redirects to HTTPS.
+- **The ESP32 checks the certificate.** It has the two Let's Encrypt root certificates
+  (ISRG Root X1 and X2) built in, so it only talks to a server with a real certificate for this name.
+  It doesn't just encrypt to whoever answers.
+- **The ESP32 needs the time.** A certificate has "valid from / to" dates, but the ESP32 has no
+  clock battery. It gets the time from an NTP server after WiFi connects.
+- `http://` URLs still work in `secrets.h`, so a local test server needs no certificate.
+
 ---
 
 ## 4. Completion phase
 
-Everything planned works and is live at **http://56.228.124.110**:
+Everything planned works and is live at **https://56-228-124-110.sslip.io**:
 
 - [x] The sensor reads correct temperatures
 - [x] The ESP32 sends readings over WiFi (on change, plus a heartbeat every 30 s)
@@ -302,6 +333,7 @@ Everything planned works and is live at **http://56.228.124.110**:
 - [x] Deployed to AWS with Terraform + Ansible (can be recreated with one command)
 - [x] Generative AI: alarm explanations, daily summary, questions, focused on the freezer
 - [x] Email alerts with the AI explanation
+- [x] HTTPS from the ESP32 and the browser to the server
 - [x] 30 automated tests
 
 **Test setup vs. final setup:** the system was developed and tested at room temperature with
@@ -320,7 +352,6 @@ Changing the limits is a one-line change in `infra/ansible/playbook.yml` plus `u
 The code doesn't change.
 
 **Possible improvements:**
-- HTTPS (a domain name + Let's Encrypt), so the API key is encrypted on the way to the server.
 - Notice when the device goes offline and send an email (for example after a power cut).
 - Battery voltage reporting from the ESP32.
 - Several sensors (fridge + freezer) on one dashboard.
@@ -349,6 +380,10 @@ The code doesn't change.
 | 14 | The chart could get thousands of points | Readings can arrive every 2 s | The server averages the readings into at most ~300 time slots |
 | 15 | Secrets must not end up on GitHub | WiFi password, API key, email | `.gitignore` for `secrets.h`, `.env`, `terraform.tfvars`. On AWS the key lives in Parameter Store. |
 | 16 | After switching the AI to freezer knowledge, it said the freezer was "far too warm" when the probe was on my desk | The AI took 23 °C as the real freezer temperature | Told the AI that a steady room temperature means the probe is outside the freezer, because a broken freezer warms slowly |
+| 17 | Let's Encrypt doesn't normally give certificates for a bare IP address | Certificates are issued for DNS names | Used the free name `56-228-124-110.sslip.io`, which points to the Elastic IP |
+| 18 | nginx can't load the HTTPS config before the certificate exists, but the certificate needs nginx running | Chicken-and-egg problem | Ansible writes an HTTP-only config first, gets the certificate, then switches to HTTPS |
+| 19 | `terraform plan` rejected the firewall rule description | AWS doesn't allow `'` (as in "Let's") in rule descriptions | Reworded it to "LetsEncrypt" |
+| 20 | The ESP32 can't check certificate dates after a restart | It has no real-time clock | It gets the time from NTP before the first HTTPS request |
 
 ---
 

@@ -1,6 +1,6 @@
 # APL_Temp – AI-powered temperature monitor
 
-**Live: http://56.228.124.110** · **Full documentation: [docs/DOCUMENTATION.md](docs/DOCUMENTATION.md)**
+**Live: https://56-228-124-110.sslip.io** · **Full documentation: [docs/DOCUMENTATION.md](docs/DOCUMENTATION.md)**
 
 Final project for the APL practice period. A DS18B20 temperature sensor on an
 ESP32-C3 in a freezer sends readings to a web server on AWS. The server checks thresholds,
@@ -8,7 +8,7 @@ sends alerts, and uses Generative AI (AWS Bedrock) to explain alerts, summarize
 data, and answer questions about it.
 
 ```
-ESP32 + DS18B20 ──HTTP──> nginx ──> Flask app (gunicorn) ──> SQLite      <──> Claude Haiku 4.5 (Bedrock, EU)
+ESP32 + DS18B20 ─HTTPS─> nginx ──> Flask app (gunicorn) ──> SQLite      <──> Claude Haiku 4.5 (Bedrock, EU)
                           └──────── EC2, Elastic IP ───────┘                  │
                                                                               └──> Email alerts (SNS)
 ```
@@ -35,6 +35,7 @@ https://github.com/user-attachments/assets/3a964745-2a04-45ab-9ac4-16658c5eb5fa
 - [x] GenAI with Claude Haiku 4.5 on AWS Bedrock: explains alarms, writes a daily summary, answers questions
 - [x] Email alerts with the AI explanation (AWS SNS)
 - [x] Dashboard chart (1 h / 6 h / 24 h, limit lines, alarm markers)
+- [x] HTTPS with a free Let's Encrypt certificate (ESP32 checks the certificate)
 - [x] Documentation: [docs/DOCUMENTATION.md](docs/DOCUMENTATION.md)
 
 ## Hardware
@@ -51,14 +52,15 @@ https://github.com/user-attachments/assets/3a964745-2a04-45ab-9ac4-16658c5eb5fa
 
 ```
 terraform apply
-   ├── Security group: port 80 open, SSH only from home IP
+   ├── Security group: ports 80 + 443 open, SSH only from home IP
    ├── IAM role: server may only read its own API key (no stored AWS keys)
    ├── Parameter Store: API key (encrypted SecureString)
    ├── Elastic IP: fixed address for the ESP32
    └── EC2 t3.micro, Amazon Linux 2023
           └── first boot (user-data) → installs Ansible → runs infra/ansible/playbook.yml
                  ├── Python venv + app, run by gunicorn as a systemd service (own user, not root)
-                 └── nginx on port 80 → app
+                 ├── nginx on port 443 (HTTPS) → app;  port 80 only redirects to HTTPS
+                 └── certbot: free Let's Encrypt certificate, renewed automatically
 ```
 
 - Create: `cd infra && cp terraform.tfvars.example terraform.tfvars` (fill in), then `terraform init && terraform apply`
@@ -66,6 +68,16 @@ terraform apply
 - Remove everything: `terraform destroy`
 
 Terraform state is kept in an encrypted, versioned S3 bucket.
+
+## HTTPS
+- A certificate needs a name, not a bare IP. `56-228-124-110.sslip.io` is a free DNS name that
+  always points to the Elastic IP, so no domain has to be bought.
+- Ansible gets a **Let's Encrypt** certificate with certbot and a systemd timer renews it before
+  it runs out (they last 90 days). Port 80 only redirects to HTTPS.
+- The ESP32 has the Let's Encrypt root certificates built in (`temp-sensor/include/root_ca.h`)
+  and gets the time from NTP, so it can check it is really talking to this server.
+  The API key is encrypted on the way.
+- New server only: run `update.sh` once after `terraform apply`, so Ansible sees the HTTPS name.
 
 ## AI (Claude on AWS Bedrock)
 - **Alarm explanations:** when an alarm fires, Claude gets the last 30 minutes of readings and writes

@@ -14,6 +14,8 @@
     alarm_high_c: 28
     alarm_low_c: 15
     alarm_rise_c_per_min: 1.0
+    acme_webroot: /var/www/letsencrypt   # Let's Encrypt's check files are served from here
+    certbot: /opt/certbot/bin/certbot
 
   tasks:
     - name: Install Python 3.11, nginx, git and sqlite
@@ -71,6 +73,14 @@
       changed_when: false
       failed_when: false
 
+    # public_url comes from Terraform, e.g. https://56-228-124-110.sslip.io
+    # The name part is what the HTTPS certificate is issued for.
+    - name: Work out the server's https name from public_url
+      ansible.builtin.set_fact:
+        https_host: "{{ public_url | urlsplit('hostname') if public_url.startswith('https://') else '' }}"
+      vars:
+        public_url: "{{ settings.results[1].stdout if settings.results[1].rc == 0 else '' }}"
+
     - name: Write the app settings (only root can read this file)
       ansible.builtin.copy:
         dest: /etc/apl-temp.env
@@ -96,13 +106,6 @@
         mode: "0644"
       notify: restart app
 
-    - name: Tell nginx to pass web traffic to the app
-      ansible.builtin.copy:
-        src: files/nginx-apl-temp.conf
-        dest: /etc/nginx/default.d/apl-temp.conf
-        mode: "0644"
-      notify: reload nginx
-
     - name: Start the app and keep it on after reboots
       ansible.builtin.systemd:
         name: apl-temp
@@ -110,11 +113,102 @@
         enabled: true
         daemon_reload: true
 
+    # ---------- nginx + HTTPS (Let's Encrypt) ----------
+
+    - name: Remove the old HTTP-only nginx config (replaced by conf.d/apl-temp.conf)
+      ansible.builtin.file:
+        path: /etc/nginx/default.d/apl-temp.conf
+        state: absent
+
+    - name: Create the folder for Let's Encrypt's check files
+      ansible.builtin.file:
+        path: "{{ acme_webroot }}"
+        state: directory
+        mode: "0755"
+
+    - name: Check if the HTTPS certificate already exists
+      ansible.builtin.stat:
+        path: "/etc/letsencrypt/live/{{ https_host }}/fullchain.pem"
+      register: cert_before
+
+    # Stage 1 (no certificate yet): HTTP only. Stage 2 (certificate exists): HTTPS + redirect.
+    - name: Write the nginx config
+      ansible.builtin.template:
+        src: templates/nginx-apl-temp.conf.j2
+        dest: /etc/nginx/conf.d/apl-temp.conf
+        mode: "0644"
+      vars:
+        has_cert: "{{ https_host != '' and cert_before.stat.exists }}"
+      register: nginx_conf_stage1
+
+    - name: Check the nginx config for mistakes before using it
+      ansible.builtin.command: nginx -t
+      changed_when: false
+
     - name: Start nginx and keep it on after reboots
       ansible.builtin.systemd:
         name: nginx
         state: started
         enabled: true
+
+    - name: Reload nginx so Let's Encrypt can reach the check folder
+      ansible.builtin.systemd:
+        name: nginx
+        state: reloaded
+      when: nginx_conf_stage1.changed
+
+    - name: Install certbot (Let's Encrypt client) in its own virtual environment
+      ansible.builtin.pip:
+        name: certbot
+        virtualenv: /opt/certbot
+        virtualenv_command: python3.11 -m venv
+      when: https_host != ''
+
+    # Let's Encrypt calls http://<name>/.well-known/acme-challenge/<token> to check we own the name.
+    # Retries: on a brand-new server the Elastic IP may not point here yet for the first minute.
+    - name: Get the HTTPS certificate (only the first time)
+      ansible.builtin.command: >
+        {{ certbot }} certonly --webroot -w {{ acme_webroot }} -d {{ https_host }}
+        --non-interactive --agree-tos --register-unsafely-without-email
+      args:
+        creates: "/etc/letsencrypt/live/{{ https_host }}/fullchain.pem"
+      register: certbot_run
+      retries: 6
+      delay: 30
+      until: certbot_run.rc == 0
+      when: https_host != ''
+
+    - name: Switch nginx to HTTPS now that the certificate exists
+      ansible.builtin.template:
+        src: templates/nginx-apl-temp.conf.j2
+        dest: /etc/nginx/conf.d/apl-temp.conf
+        mode: "0644"
+      vars:
+        has_cert: true
+      when: https_host != ''
+      register: nginx_conf_stage2
+      notify: reload nginx
+
+    - name: Check the HTTPS nginx config for mistakes
+      ansible.builtin.command: nginx -t
+      changed_when: false
+      when: nginx_conf_stage2.changed
+
+    - name: Install the certificate renewal timer (certificates last 90 days)
+      ansible.builtin.copy:
+        src: "files/{{ item }}"
+        dest: "/etc/systemd/system/{{ item }}"
+        mode: "0644"
+      loop: [certbot-renew.service, certbot-renew.timer]
+      when: https_host != ''
+
+    - name: Start the renewal timer
+      ansible.builtin.systemd:
+        name: certbot-renew.timer
+        state: started
+        enabled: true
+        daemon_reload: true
+      when: https_host != ''
 
   handlers:
     - name: restart app

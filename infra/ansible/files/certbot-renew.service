@@ -1,0 +1,7 @@
+[Unit]
+Description=Renew the Let's Encrypt certificate for APL_Temp
+
+[Service]
+Type=oneshot
+# Only renews when the certificate has less than 30 days left; reloads nginx if it got a new one.
+ExecStart=/opt/certbot/bin/certbot renew --quiet --deploy-hook "systemctl reload nginx"

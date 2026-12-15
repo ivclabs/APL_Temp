@@ -2,10 +2,13 @@
 #include <Arduino.h>
 #include <WiFi.h>
 #include <HTTPClient.h>
+#include <WiFiClientSecure.h>
+#include <time.h>
 #include <OneWire.h>
 #include <DallasTemperature.h>
 
 #include "secrets.h"   // WIFI_SSID, WIFI_PASSWORD, SERVER_URL, API_KEY (not in git)
+#include "root_ca.h"   // Let's Encrypt root certificates, to check the server is really ours
 
 #define SENSOR_PIN 7                 // GPIO7 -> A3 -> column 20
 #define DEVICE_NAME "esp32-c3"
@@ -42,10 +45,38 @@ bool connectWiFi() {
   return false;
 }
 
+// HTTPS checks the certificate's "valid from/to" dates, so the ESP32 needs the real time.
+// It has no clock battery, so it asks an internet time server (NTP) after WiFi connects.
+bool clockIsSet() {
+  return time(nullptr) > 1700000000;   // any time after Nov 2023 means NTP has answered
+}
+
+void syncClock() {
+  if (clockIsSet()) return;
+  configTime(0, 0, "pool.ntp.org", "time.google.com");   // UTC is fine for certificate checks
+  Serial.print("Getting the time from NTP");
+  unsigned long start = millis();
+  while (!clockIsSet() && millis() - start < 10000) {
+    delay(250);
+    Serial.print(".");
+  }
+  Serial.println(clockIsSet() ? " OK" : " failed (HTTPS will fail until it works)");
+}
+
+const bool USE_HTTPS = strncmp(SERVER_URL, "https://", 8) == 0;   // http:// still works for local tests
+
 // Send one reading as JSON. Returns the HTTP status code (201 = saved).
 int sendReading(float tempC) {
+  WiFiClientSecure tlsClient;   // encrypts the connection and checks the server's certificate
+  WiFiClient plainClient;
   HTTPClient http;
-  http.begin(SERVER_URL);
+  if (USE_HTTPS) {
+    syncClock();
+    tlsClient.setCACert(LETSENCRYPT_ROOT_CAS);   // only trust certificates signed by Let's Encrypt
+    http.begin(tlsClient, SERVER_URL);
+  } else {
+    http.begin(plainClient, SERVER_URL);
+  }
   http.addHeader("Content-Type", "application/json");
   http.addHeader("X-API-Key", API_KEY);
   http.setTimeout(5000);
@@ -65,7 +96,7 @@ void setup() {
   Serial.printf("Found %d sensor(s)\n", sensors.getDeviceCount());
 
   WiFi.mode(WIFI_STA);
-  connectWiFi();
+  if (connectWiFi() && USE_HTTPS) syncClock();
 }
 
 // Fixed schedule: read at 0 s, 2 s, 4 s... no matter how long reading/sending takes.

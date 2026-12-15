@@ -12,9 +12,17 @@ resource "aws_security_group" "web" {
   description = "APL_Temp: web open to all, SSH only from home"
 
   ingress {
-    description = "Web page + ESP32 readings"
+    description = "HTTP: redirect to HTTPS + LetsEncrypt checks"
     from_port   = 80
     to_port     = 80
+    protocol    = "tcp"
+    cidr_blocks = ["0.0.0.0/0"]
+  }
+
+  ingress {
+    description = "HTTPS: web page + ESP32 readings"
+    from_port   = 443
+    to_port     = 443
     protocol    = "tcp"
     cidr_blocks = ["0.0.0.0/0"]
   }
@@ -66,10 +74,17 @@ resource "aws_ssm_parameter" "alert_topic_arn" {
   value = aws_sns_topic.alarms.arn
 }
 
+# HTTPS needs a name, not a bare IP. sslip.io is a free public DNS service where
+# 56-228-124-110.sslip.io always points to 56.228.124.110 - no domain to buy.
+locals {
+  hostname = "${replace(aws_eip.web.public_ip, ".", "-")}.sslip.io"
+}
+
+# Ansible reads this and gets a Let's Encrypt certificate for the name in it.
 resource "aws_ssm_parameter" "public_url" {
   name  = "/apl-temp/public_url"
   type  = "String"
-  value = "http://${aws_eip.web.public_ip}"
+  value = "https://${local.hostname}"
 }
 
 # ---------- Permissions for the server (IAM role) ----------

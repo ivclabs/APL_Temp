@@ -3,12 +3,12 @@ output "public_ip" {
 }
 
 output "url" {
-  value = "http://${aws_eip.web.public_ip}"
+  value = "https://${local.hostname}"
 }
 
 output "esp32_server_url" {
   description = "Put this in temp-sensor/include/secrets.h as SERVER_URL"
-  value       = "http://${aws_eip.web.public_ip}/api/readings"
+  value       = "https://${local.hostname}/api/readings"
 }
 
 output "ssh" {
