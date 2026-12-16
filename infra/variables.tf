@@ -33,3 +33,9 @@ variable "repo_url" {
   type    = string
   default = "https://github.com/ivclabs/APL_Temp.git"
 }
+
+variable "admin_group" {
+  type        = string
+  default     = "Administrators"
+  description = "Existing IAM group of human admins. Gets the 'EC2 only with MFA' policy."
+}
