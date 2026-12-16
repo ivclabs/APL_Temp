@@ -384,6 +384,7 @@ The code doesn't change.
 | 18 | nginx can't load the HTTPS config before the certificate exists, but the certificate needs nginx running | Chicken-and-egg problem | Ansible writes an HTTP-only config first, gets the certificate, then switches to HTTPS |
 | 19 | `terraform plan` rejected the firewall rule description | AWS doesn't allow `'` (as in "Let's") in rule descriptions | Reworded it to "LetsEncrypt" |
 | 20 | The ESP32 can't check certificate dates after a restart | It has no real-time clock | It gets the time from NTP before the first HTTPS request |
+| 21 | After switching to HTTPS, no readings reached the server; the ESP32 printed "server answered 301" | The server was redeployed with HTTPS, but the new firmware was never uploaded to the board. The old firmware still sent to `http://`, and nginx only answers that with a redirect to HTTPS. | Uploaded the HTTPS firmware with `pio run -t upload`. Lesson: when a change touches both the server and the device, deploy and test both sides. |
 
 ---
 
