@@ -4,6 +4,29 @@
 #   1. No certificate yet: port 80 serves the app and Let's Encrypt's check file.
 #   2. Certificate exists: port 80 only redirects to https, port 443 serves the app.
 
+{#
+  Static website at /about/: nginx serves the files straight from disk, the app is not involved.
+  Note: add_header inside a location replaces the server's add_header lines, so HSTS is repeated here.
+#}
+{% macro static_site(https) %}
+    location = /about {
+        return 301 /about/;
+    }
+
+    location /about/ {
+        alias {{ site_dir }}/;
+        index index.html;
+        expires 1h;
+        # Only load scripts, styles and images from this server; no inline code, no framing.
+        add_header Content-Security-Policy "default-src 'none'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'" always;
+        add_header X-Content-Type-Options "nosniff" always;
+        add_header Referrer-Policy "no-referrer" always;
+{% if https %}
+        add_header Strict-Transport-Security "max-age=31536000" always;
+{% endif %}
+    }
+{% endmacro %}
+
 # ---------- Port 80 (plain HTTP) ----------
 server {
     listen 80 default_server;
@@ -15,6 +38,9 @@ server {
         root {{ acme_webroot }};
     }
 
+{% if not has_cert %}
+{{ static_site(false) }}
+{% endif %}
     location / {
 {% if has_cert %}
         # Send every visitor (and the ESP32) to the encrypted address.
@@ -43,6 +69,7 @@ server {
     # Tell browsers to always use https for this name from now on (1 year).
     add_header Strict-Transport-Security "max-age=31536000" always;
 
+{{ static_site(true) }}
     location / {
         proxy_pass http://127.0.0.1:8000;
         proxy_set_header Host $host;

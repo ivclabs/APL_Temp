@@ -36,6 +36,7 @@ https://github.com/user-attachments/assets/3a964745-2a04-45ab-9ac4-16658c5eb5fa
 - [x] Email alerts with the AI explanation (AWS SNS)
 - [x] Dashboard chart (1 h / 6 h / 24 h, limit lines, alarm markers)
 - [x] HTTPS with a free Let's Encrypt certificate (ESP32 checks the certificate)
+- [x] Static website served directly by nginx at [/about/](https://56-228-124-110.sslip.io/about/) (heading, text, images)
 - [x] Documentation: [docs/DOCUMENTATION.md](docs/DOCUMENTATION.md)
 
 ## Hardware
@@ -47,6 +48,7 @@ https://github.com/user-attachments/assets/3a964745-2a04-45ab-9ac4-16658c5eb5fa
 - `temp-sensor/` – ESP32 firmware (PlatformIO, Arduino framework)
 - `server/` – Flask app: API, alarm rules, web page, tests
 - `infra/` – Terraform (AWS resources) and Ansible (server setup)
+- `site/` – static website (HTML, CSS, images), copied to `/var/www/apl-temp-site` and served by nginx at `/about/`
 
 ## Deployment (AWS)
 

@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>About APL_Temp – secure temperature monitor on AWS</title>
+  <meta name="description" content="A freezer temperature monitor: ESP32 sensor, nginx on AWS EC2, HTTPS and AI-explained alarms.">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header>
+    <h1>APL_Temp – a secure temperature monitor on AWS</h1>
+    <p class="lead">A temperature probe in a freezer reports to a web server in the cloud. The server
+      warns by email when something is wrong and uses AI to explain what is happening.</p>
+    <a class="button" href="/">Open the live dashboard →</a>
+  </header>
+
+  <main>
+    <h2>How it works</h2>
+    <section>
+      <p>An <strong>ESP32-C3</strong> microcontroller reads a <strong>DS18B20</strong> waterproof
+        probe every two seconds. When the temperature changes, or at least every 30 seconds, it sends
+        the reading over <strong>HTTPS</strong> to a server on <strong>Amazon Web Services</strong>.</p>
+      <p>On the server, <strong>nginx</strong> receives all traffic. It serves this page directly from
+        disk as plain static files, and passes dashboard and API requests on to a small Python
+        application that stores readings and checks the alarm limits.</p>
+      <figure>
+        <img src="images/architecture.svg" width="820" height="300"
+             alt="Diagram: the ESP32 and the browser connect over HTTPS to nginx on an EC2 server in AWS. nginx serves the static site itself and forwards other requests to the Flask app, which uses Bedrock for AI and SNS for email.">
+        <figcaption>Figure 1. System overview. Everything inside the dashed box runs on one EC2 server.</figcaption>
+      </figure>
+    </section>
+
+    <h2>Security by design</h2>
+    <section>
+      <ul>
+        <li><strong>Encrypted traffic:</strong> HTTPS with a free Let's Encrypt certificate that renews
+          automatically. Plain HTTP only redirects to HTTPS.</li>
+        <li><strong>Small attack surface:</strong> the firewall (security group) opens only ports 443 and 80
+          to the internet. SSH (port 22) is open to one administrator IP address only, and logins use
+          SSH keys instead of passwords.</li>
+        <li><strong>Least privilege:</strong> the server has no stored AWS keys. It uses an IAM role that may
+          only read its own settings, call the AI model and send alarm emails.</li>
+        <li><strong>Multi-factor authentication:</strong> the root account is locked away with MFA, and
+          administrators can only manage EC2 after signing in with MFA.</li>
+        <li><strong>Infrastructure as code:</strong> the whole environment is described in Terraform and
+          Ansible, so it can be rebuilt, reviewed and audited from the Git history.</li>
+      </ul>
+    </section>
+
+    <h2>The dashboard</h2>
+    <section>
+      <p>The live dashboard shows the current temperature, a chart of the last hours, the latest alarms
+        with an AI-written explanation, and a box where you can ask questions about the stored data.</p>
+      <figure>
+        <img src="images/dashboard.png" width="1000" height="1460" loading="lazy"
+             alt="Screenshot of the APL_Temp dashboard with the current temperature, a chart and the latest alarms.">
+        <figcaption>Figure 2. The dashboard on a desktop browser.</figcaption>
+      </figure>
+    </section>
+  </main>
+
+  <footer>
+    <p>Final project of the APL practice period · Source code on
+      <a href="https://github.com/ivclabs/APL_Temp">GitHub</a></p>
+  </footer>
+</body>
+</html>
